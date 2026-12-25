@@ -225,6 +225,28 @@ public class CardAdapter extends RecyclerView.Adapter<CardAdapter.ViewHolder> {
     }
   }
 
+  public void selectAll() {
+    if (!selectionMode) {
+      return;
+    }
+    selectedKeys.clear();
+    for (Card card : cardList) {
+      selectedKeys.add(card.key());
+    }
+    notifyItemRangeChanged(0, getItemCount());
+    if (listener != null) listener.onSelectionChanged(selectedKeys.size());
+  }
+
+  public void clearSelection() {
+    selectedKeys.clear();
+    notifyItemRangeChanged(0, getItemCount());
+    if (listener != null) listener.onSelectionChanged(0);
+  }
+
+  public int getSelectedCount() {
+    return selectedKeys.size();
+  }
+
   private void toggleSelection(Card card, int position) {
     if (!selectedKeys.remove(card.key())) selectedKeys.add(card.key());
     notifyItemChanged(position);

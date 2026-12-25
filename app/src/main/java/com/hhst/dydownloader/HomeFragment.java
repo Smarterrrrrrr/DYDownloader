@@ -374,6 +374,19 @@ public class HomeFragment extends Fragment
     toolbar.setNavigationOnClickListener(v -> exitSelectionMode());
     toolbar.setTitle(getString(R.string.home_selected_count, 0));
     toolbar.getMenu().clear();
+    toolbar.inflateMenu(R.menu.selection_menu);
+    toolbar.setOnMenuItemClickListener(
+        item -> {
+          if (item.getItemId() == R.id.action_select_all) {
+            if (adapter != null && adapter.getSelectedCount() == adapter.getItemCount()) {
+              adapter.clearSelection();
+            } else if (adapter != null) {
+              adapter.selectAll();
+            }
+            return true;
+          }
+          return false;
+        });
     if (getActivity() instanceof MainActivity main) {
       main.setFabConfig(R.drawable.ic_delete, v -> confirmDelete());
     }

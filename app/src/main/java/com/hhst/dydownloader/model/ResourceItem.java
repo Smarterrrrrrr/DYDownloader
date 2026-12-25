@@ -28,7 +28,8 @@ public record ResourceItem(
     @JsonProperty("imagePost") boolean imagePost,
     @JsonProperty("downloadPath") String downloadPath,
     @JsonProperty("storageDir") String storageDir,
-    @JsonProperty("authorSecUserId") String authorSecUserId) {
+    @JsonProperty("authorSecUserId") String authorSecUserId,
+    @JsonProperty("fileSize") long fileSize) {
 
   public ResourceItem(
       Platform platform,
@@ -66,7 +67,49 @@ public record ResourceItem(
         imagePost,
         downloadPath,
         storageDir,
-        "");
+        "",
+        0L);
+  }
+
+  public ResourceItem(
+      Platform platform,
+      Long id,
+      Long parentId,
+      int imageResId,
+      String text,
+      String authorNickname,
+      CardType type,
+      long createTime,
+      int childrenNum,
+      boolean isLeaf,
+      String thumbnailUrl,
+      List<ResourceItem> children,
+      String sourceKey,
+      List<String> downloadUrls,
+      boolean imagePost,
+      String downloadPath,
+      String storageDir,
+      String authorSecUserId) {
+    this(
+        platform,
+        id,
+        parentId,
+        imageResId,
+        text,
+        authorNickname,
+        type,
+        createTime,
+        childrenNum,
+        isLeaf,
+        thumbnailUrl,
+        children,
+        sourceKey,
+        downloadUrls,
+        imagePost,
+        downloadPath,
+        storageDir,
+        authorSecUserId,
+        0L);
   }
 
   @JsonCreator
@@ -81,6 +124,7 @@ public record ResourceItem(
     downloadPath = downloadPath == null ? "" : downloadPath;
     storageDir = storageDir == null ? "" : storageDir;
     authorSecUserId = authorSecUserId == null ? "" : authorSecUserId;
+    fileSize = Math.max(0L, fileSize);
   }
 
   public String key() {

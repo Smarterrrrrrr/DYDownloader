@@ -4,4 +4,15 @@
     <style name="ThemeOverlay.DYDownloader.Toolbar" parent="ThemeOverlay.Material3.Toolbar.Surface">
         <item name="colorControlNormal">?attr/colorOnSurface</item>
     </style>
+
+    <style name="Theme.DYDownloader.HalfScreen" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsFloating">false</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
 </resources>

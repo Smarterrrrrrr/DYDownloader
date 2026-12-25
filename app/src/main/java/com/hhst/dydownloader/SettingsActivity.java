@@ -1,9 +1,13 @@
 package com.hhst.dydownloader;
 
 import android.content.Intent;
+import android.net.Uri;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.view.View;
 import android.widget.TextView;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.materialswitch.MaterialSwitch;
@@ -15,9 +19,19 @@ import java.util.concurrent.Executors;
 public class SettingsActivity extends AppCompatActivity {
   private final ExecutorService cacheExecutor = Executors.newSingleThreadExecutor();
   private TextView currentLanguage, cacheText, downloadSubdirectoriesSummary,
-      clipboardAutoOpenSummary, fileNamingSummary;
-  private MaterialSwitch downloadSubdirectoriesSwitch, clipboardAutoOpenSwitch;
+      clipboardAutoOpenSummary, fileNamingSummary, floatingWindowSummary, floatingSizeValue;
+  private MaterialSwitch downloadSubdirectoriesSwitch, clipboardAutoOpenSwitch,
+      floatingWindowSwitch;
   private boolean updatingSwitches;
+  private final ActivityResultLauncher<Intent> overlayPermissionLauncher =
+      registerForActivityResult(
+          new ActivityResultContracts.StartActivityForResult(),
+          result -> {
+            if (FloatingBubbleService.isAvailable(this)) {
+              FloatingBubbleService.start(this);
+              updateFloatingWindowSetting();
+            }
+          });
 
   @Override
   protected void onCreate(Bundle savedInstanceState) {
@@ -47,6 +61,9 @@ public class SettingsActivity extends AppCompatActivity {
     clipboardAutoOpenSummary = findViewById(R.id.clipboardAutoOpenSummary);
     clipboardAutoOpenSwitch = findViewById(R.id.clipboardAutoOpenSwitch);
     fileNamingSummary = findViewById(R.id.fileNamingSummary);
+    floatingWindowSummary = findViewById(R.id.floatingWindowSummary);
+    floatingWindowSwitch = findViewById(R.id.floatingWindowSwitch);
+    floatingSizeValue = findViewById(R.id.floatingSizeValue);
 
     findViewById(R.id.layoutLanguage).setOnClickListener(v -> showLanguageDialog());
     bindSwitchRow(
@@ -64,6 +81,10 @@ public class SettingsActivity extends AppCompatActivity {
           updateClipboardAutoOpenSetting();
         });
     findViewById(R.id.layoutFileNaming).setOnClickListener(v -> showFileNameTemplateDialog());
+    findViewById(R.id.layoutFloatingWindow).setOnClickListener(v -> onFloatingWindowRowClick());
+    findViewById(R.id.layoutFloatingSize).setOnClickListener(v -> showFloatingSizeDialog());
+    findViewById(R.id.layoutAccessibility)
+        .setOnClickListener(v -> ClipboardAccessibilityService.openSettings(this));
     findViewById(R.id.layoutClearCache).setOnClickListener(v -> showClearCacheDialog());
     findViewById(R.id.layoutCookies)
         .setOnClickListener(
@@ -80,6 +101,8 @@ public class SettingsActivity extends AppCompatActivity {
     updateDownloadSubdirectorySetting();
     updateClipboardAutoOpenSetting();
     updateFileNameTemplate();
+    updateFloatingWindowSetting();
+    updateFloatingSize();
     updateCacheSize();
   }
 
@@ -227,5 +250,84 @@ public class SettingsActivity extends AppCompatActivity {
         AppPrefs.shouldAutoOpenClipboardLink(this),
         R.string.clipboard_auto_open_summary_on,
         R.string.clipboard_auto_open_summary_off);
+  }
+
+  private void onFloatingWindowRowClick() {
+    boolean enabled = !AppPrefs.shouldEnableFloatingWindow(this);
+    if (!enabled) {
+      AppPrefs.setEnableFloatingWindow(this, false);
+      FloatingBubbleService.stop(this);
+      updateFloatingWindowSetting();
+      return;
+    }
+    if (!FloatingBubbleService.isAvailable(this)) {
+      AppPrefs.setEnableFloatingWindow(this, true);
+      try {
+        Intent intent =
+            new Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:" + getPackageName()));
+        overlayPermissionLauncher.launch(intent);
+      } catch (Exception e) {
+        updateFloatingWindowSetting();
+      }
+      return;
+    }
+    AppPrefs.setEnableFloatingWindow(this, true);
+    FloatingBubbleService.start(this);
+    updateFloatingWindowSetting();
+  }
+
+  private void updateFloatingWindowSetting() {
+    boolean enabled = AppPrefs.shouldEnableFloatingWindow(this);
+    if (floatingWindowSwitch != null && floatingWindowSwitch.isChecked() != enabled) {
+      updatingSwitches = true;
+      try {
+        floatingWindowSwitch.setChecked(enabled);
+      } finally {
+        updatingSwitches = false;
+      }
+    }
+    if (floatingWindowSummary != null) {
+      floatingWindowSummary.setText(
+          enabled ? R.string.floating_window_summary_on : R.string.floating_window_summary_off);
+    }
+  }
+
+  private void showFloatingSizeDialog() {
+    String[] labels = {
+      getString(R.string.floating_size_small),
+      getString(R.string.floating_size_medium),
+      getString(R.string.floating_size_large)
+    };
+    int current = AppPrefs.getFloatingBubbleSize(this);
+    new MaterialAlertDialogBuilder(this)
+        .setTitle(R.string.floating_bubble_size)
+        .setSingleChoiceItems(
+            labels,
+            current,
+            (dialog, which) -> {
+              AppPrefs.setFloatingBubbleSize(this, which);
+              updateFloatingSize();
+              if (AppPrefs.shouldEnableFloatingWindow(this) && FloatingBubbleService.isAvailable(this)) {
+                FloatingBubbleService.stop(this);
+                FloatingBubbleService.start(this);
+              }
+              dialog.dismiss();
+            })
+        .setNegativeButton(R.string.dialog_cancel, null)
+        .show();
+  }
+
+  private void updateFloatingSize() {
+    if (floatingSizeValue == null) {
+      return;
+    }
+    int size = AppPrefs.getFloatingBubbleSize(this);
+    int labelRes =
+        size == 0
+            ? R.string.floating_size_small
+            : size == 2 ? R.string.floating_size_large : R.string.floating_size_medium;
+    floatingSizeValue.setText(labelRes);
   }
 }

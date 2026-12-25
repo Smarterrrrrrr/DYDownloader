@@ -649,6 +649,8 @@ public final class TikTokDownloader {
         imagePost ? collectImageDownloadUrls(item) : collectVideoDownloadUrls(item);
     List<MediaType> imageMediaTypes =
         imagePost ? fillImageMediaTypes(downloadUrls.size()) : List.of();
+    List<Long> downloadSizes =
+        imagePost ? collectImageSizes(item) : List.of(collectVideoSize(item));
     String thumbnailUrl = thumbnailUrls.isEmpty() ? "" : thumbnailUrls.get(0);
     return new AwemeProfile(
         Platform.TIKTOK,
@@ -662,7 +664,51 @@ public final class TikTokDownloader {
         thumbnailUrl,
         thumbnailUrls,
         downloadUrls,
-        imageMediaTypes);
+        imageMediaTypes,
+        downloadSizes);
+  }
+
+  private long collectVideoSize(JsonNode item) {
+    long bestSize = 0L;
+    int bestRes = -1;
+    long bestBitrate = -1L;
+    JsonNode bitrateInfo = item.path("video").path("bitrateInfo");
+    if (bitrateInfo.isArray()) {
+      for (JsonNode bitRate : bitrateInfo) {
+        JsonNode playAddr = bitRate.path("PlayAddr");
+        long size = playAddr.path("DataSize").asLong(0L);
+        if (size <= 0) {
+          continue;
+        }
+        int res = Math.max(playAddr.path("Height").asInt(-1), playAddr.path("Width").asInt(-1));
+        long bitrate = bitRate.path("Bitrate").asLong(0L);
+        if (bestSize <= 0
+            || res > bestRes
+            || (res == bestRes && bitrate > bestBitrate)
+            || (res == bestRes && bitrate == bestBitrate && size > bestSize)) {
+          bestSize = size;
+          bestRes = res;
+          bestBitrate = bitrate;
+        }
+      }
+    }
+    return Math.max(0L, bestSize);
+  }
+
+  private List<Long> collectImageSizes(JsonNode item) {
+    List<Long> sizes = new ArrayList<>();
+    JsonNode images = item.path("imagePost").path("images");
+    if (!images.isArray()) {
+      return List.of();
+    }
+    for (JsonNode image : images) {
+      long size = image.path("data_size").asLong(0L);
+      if (size <= 0) {
+        size = image.path("imageURL").path("data_size").asLong(0L);
+      }
+      sizes.add(Math.max(0L, size));
+    }
+    return List.copyOf(sizes);
   }
 
   private String resolveCollectionTitle(JsonNode item) {

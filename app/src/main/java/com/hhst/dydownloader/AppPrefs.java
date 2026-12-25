@@ -29,6 +29,10 @@ public final class AppPrefs {
   public static final String KEY_AUTO_OPEN_CLIPBOARD = "auto_open_clipboard";
   public static final String KEY_LAST_AUTO_OPENED_CLIPBOARD = "last_auto_opened_clipboard";
   public static final String KEY_FILE_NAME_TEMPLATE = "file_name_template";
+  public static final String KEY_FLOATING_WINDOW = "floating_window";
+  public static final String KEY_FLOATING_SIZE = "floating_size";
+  public static final String KEY_FLOATING_X = "floating_x";
+  public static final String KEY_FLOATING_Y = "floating_y";
   private static final String KEY_DOUYIN_MOBILE_DEVICE = "douyin_mobile_device";
   private static final String TAG = "AppPrefs";
   private static final String KEY_DOUYIN_COOKIE_ENCRYPTED = "cookie_encrypted";
@@ -226,11 +230,40 @@ public final class AppPrefs {
   }
 
   public static boolean shouldAutoOpenClipboardLink(Context context) {
-    return prefs(context).getBoolean(KEY_AUTO_OPEN_CLIPBOARD, false);
+    return prefs(context).getBoolean(KEY_AUTO_OPEN_CLIPBOARD, true);
   }
 
   public static void setAutoOpenClipboardLink(Context context, boolean enabled) {
     prefs(context).edit().putBoolean(KEY_AUTO_OPEN_CLIPBOARD, enabled).apply();
+  }
+
+  public static boolean shouldEnableFloatingWindow(Context context) {
+    return prefs(context).getBoolean(KEY_FLOATING_WINDOW, false);
+  }
+
+  public static void setEnableFloatingWindow(Context context, boolean enabled) {
+    prefs(context).edit().putBoolean(KEY_FLOATING_WINDOW, enabled).apply();
+  }
+
+  /** 0 = small, 1 = medium, 2 = large. */
+  public static int getFloatingBubbleSize(Context context) {
+    return prefs(context).getInt(KEY_FLOATING_SIZE, 1);
+  }
+
+  public static void setFloatingBubbleSize(Context context, int size) {
+    prefs(context).edit().putInt(KEY_FLOATING_SIZE, Math.max(0, Math.min(2, size))).apply();
+  }
+
+  public static int getFloatingBubbleX(Context context, int defaultX) {
+    return prefs(context).getInt(KEY_FLOATING_X, defaultX);
+  }
+
+  public static int getFloatingBubbleY(Context context, int defaultY) {
+    return prefs(context).getInt(KEY_FLOATING_Y, defaultY);
+  }
+
+  public static void setFloatingBubblePosition(Context context, int x, int y) {
+    prefs(context).edit().putInt(KEY_FLOATING_X, x).putInt(KEY_FLOATING_Y, y).apply();
   }
 
   public static String getLastAutoOpenedClipboardLink(Context context) {

@@ -1,10 +1,15 @@
 package com.hhst.dydownloader;
 
 import android.content.Intent;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
+import android.view.Gravity;
 import android.view.View;
+import android.view.Window;
+import android.view.WindowManager;
 import android.widget.TextView;
 import androidx.appcompat.app.AppCompatActivity;
+import com.google.android.material.color.MaterialColors;
 import com.hhst.dydownloader.manager.DownloadQueue;
 import com.hhst.dydownloader.model.Platform;
 import com.hhst.dydownloader.model.ResourceItem;
@@ -15,6 +20,7 @@ public class ResourceActivity extends AppCompatActivity {
 
   public static final String EXTRA_REFERRER = "referrer";
   public static final String EXTRA_RESOURCE_ID = "resource_id";
+  public static final String EXTRA_FLOATING = "floating";
   public static final String REFERRER_HOME = "home";
   public static final String REFERRER_RESOURCE = "resource";
 
@@ -23,13 +29,22 @@ public class ResourceActivity extends AppCompatActivity {
   private View authorEntryCard;
   private TextView authorEntryText;
   private View pagingProgress;
+  private boolean floating;
 
   @Override
   protected void onCreate(Bundle savedInstanceState) {
+    floating = getIntent().getBooleanExtra(EXTRA_FLOATING, false);
+    if (floating) {
+      setTheme(R.style.Theme_DYDownloader_HalfScreen);
+    }
     super.onCreate(savedInstanceState);
     androidx.activity.EdgeToEdge.enable(this);
     setContentView(R.layout.activity_resource);
     DownloadQueue.init(this);
+
+    if (floating) {
+      applyHalfScreenWindow();
+    }
 
     String sourceUrl = getIntent().getStringExtra("source_url");
     if (sourceUrl == null) sourceUrl = getString(R.string.resources);
@@ -43,6 +58,24 @@ public class ResourceActivity extends AppCompatActivity {
     authorEntryCard = findViewById(R.id.authorEntryCard);
     authorEntryText = findViewById(R.id.authorEntryText);
     pagingProgress = findViewById(R.id.pagingProgress);
+
+    if (floating) {
+      View collapseButton = findViewById(R.id.btnCollapse);
+      if (collapseButton != null) {
+        collapseButton.setVisibility(View.VISIBLE);
+        collapseButton.setOnClickListener(v -> finish());
+      }
+      View root = findViewById(R.id.main_resource_layout);
+      if (root != null) {
+        float radius = getResources().getDisplayMetrics().density * 20f;
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(
+            MaterialColors.getColor(
+                root, com.google.android.material.R.attr.colorSurface));
+        background.setCornerRadii(new float[] {radius, radius, radius, radius, 0, 0, 0, 0});
+        root.setBackground(background);
+      }
+    }
 
     var appBarLayout = findViewById(R.id.appBarLayout);
     androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(
@@ -69,6 +102,20 @@ public class ResourceActivity extends AppCompatActivity {
               ResourceFragment.newInstance(sourceUrl, referrer, resourceId, shareLink))
           .commit();
     }
+  }
+
+  private void applyHalfScreenWindow() {
+    Window window = getWindow();
+    window.setGravity(Gravity.BOTTOM);
+    window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+    WindowManager.LayoutParams attributes = window.getAttributes();
+    attributes.dimAmount = 0.4f;
+    window.setAttributes(attributes);
+    setFinishOnTouchOutside(false);
+
+    int screenHeight =
+        getResources().getDisplayMetrics().heightPixels;
+    window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, (int) (screenHeight * 0.62f));
   }
 
   public void setResourceTitle(String title) {

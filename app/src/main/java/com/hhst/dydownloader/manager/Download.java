@@ -248,6 +248,7 @@ public class Download {
     List<String> urls = payload.urls();
     int total = urls.size();
     AtomicIntegerArray perItemProgress = new AtomicIntegerArray(total);
+    long[] totals = new long[total];
     AtomicInteger sum = new AtomicInteger();
     return runIndexedTasks(
         total,
@@ -267,7 +268,7 @@ public class Download {
                 url,
                 payload.coverUrlAt(index),
                 task,
-                p -> reportItemProgress(task, perItemProgress, sum, index, p));
+                p -> reportItemProgress(task, perItemProgress, totals, sum, index, p, 0));
           }
           File out =
               new File(
@@ -276,7 +277,8 @@ public class Download {
           httpDownloader.download(
               url,
               out,
-              (p, downloaded, tot) -> reportItemProgress(task, perItemProgress, sum, index, p),
+              (p, downloaded, tot) ->
+                  reportItemProgress(task, perItemProgress, totals, sum, index, p, tot),
               Http.ExpectedContent.IMAGE);
           String mediaReference =
               downloadStorage.storeDownloadedFile(out, relativeDir, out.getName(), "image/jpeg");
@@ -285,10 +287,18 @@ public class Download {
   }
 
   private void reportItemProgress(
-      DownloadTask task, AtomicIntegerArray perItemProgress, AtomicInteger sum,
-      int index, int itemProgress) {
+      DownloadTask task, AtomicIntegerArray perItemProgress, long[] totals,
+      AtomicInteger sum, int index, int itemProgress, long totalBytes) {
     int clamped = Math.min(100, itemProgress);
     int delta = clamped - perItemProgress.getAndSet(index, clamped);
+    if (totalBytes > totals[index]) {
+      totals[index] = totalBytes;
+      long sizeSum = 0;
+      for (long t : totals) {
+        sizeSum += t;
+      }
+      task.setTotalBytes(sizeSum);
+    }
     updateProgress(task, sum.addAndGet(delta) / perItemProgress.length());
   }
 
@@ -407,7 +417,12 @@ public class Download {
         httpDownloader.download(
             url,
             out,
-            (p, downloaded, tot) -> updateProgress(task, p),
+            (p, downloaded, tot) -> {
+              if (tot > 0) {
+                task.setTotalBytes(tot);
+              }
+              updateProgress(task, p);
+            },
             Http.ExpectedContent.VIDEO);
         String mediaReference =
             downloadStorage.storeDownloadedFile(out, relativeDir, out.getName(), "video/mp4");

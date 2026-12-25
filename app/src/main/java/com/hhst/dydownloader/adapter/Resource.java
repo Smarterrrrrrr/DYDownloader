@@ -21,6 +21,7 @@ import com.squareup.picasso.Picasso;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 public class Resource extends RecyclerView.Adapter<Resource.ViewHolder> {
 
@@ -119,6 +120,41 @@ public class Resource extends RecyclerView.Adapter<Resource.ViewHolder> {
     boolean isLivePhoto = SourceKey.liveIndex(item.sourceKey()) >= 0;
     holder.resourceTypeIcon.setImageResource(
         isLivePhoto ? R.drawable.ic_live_photo : item.type().getIconResId());
+
+    String formatText = null;
+    if (isLivePhoto) {
+      formatText = holder.itemView.getContext().getString(R.string.format_live_photo);
+    } else if (item.type() == CardType.VIDEO) {
+      formatText = holder.itemView.getContext().getString(R.string.format_video);
+    } else if (item.type() == CardType.PHOTO) {
+      formatText = holder.itemView.getContext().getString(R.string.format_photo);
+    }
+    if (formatText != null && !formatText.isEmpty()) {
+      holder.resourceFormatBadge.setText(formatText);
+      holder.resourceFormatBadge.setVisibility(View.VISIBLE);
+    } else {
+      holder.resourceFormatBadge.setVisibility(View.GONE);
+    }
+
+    int progress = selectionState != null ? selectionState.getProgress(item) : -1;
+    if (progress >= 0) {
+      holder.resourceProgressBar.setVisibility(View.VISIBLE);
+      holder.resourceProgressBar.setProgress(progress);
+    } else {
+      holder.resourceProgressBar.setVisibility(View.GONE);
+    }
+
+    long fileSize = selectionState != null ? selectionState.getFileSize(item) : -1;
+    if (fileSize <= 0) {
+      fileSize = item.fileSize();
+    }
+    if (fileSize > 0) {
+      holder.resourceFileSize.setText(formatSize(fileSize));
+      holder.resourceFileSize.setVisibility(View.VISIBLE);
+    } else {
+      holder.resourceFileSize.setVisibility(View.GONE);
+    }
+
     if (!item.isLeaf() && item.imagePost() && item.childrenNum() > 1) {
       holder.resourceCountBadge.setText(String.valueOf(item.childrenNum()));
       holder.resourceCountBadge.setVisibility(View.VISIBLE);
@@ -212,11 +248,20 @@ public class Resource extends RecyclerView.Adapter<Resource.ViewHolder> {
     boolean isQueued(ResourceItem item);
 
     boolean isDownloaded(ResourceItem item);
+
+    default int getProgress(ResourceItem item) {
+      return -1;
+    }
+
+    default long getFileSize(ResourceItem item) {
+      return -1;
+    }
   }
 
   static class ViewHolder extends RecyclerView.ViewHolder {
     final ImageView resourceImage, resourceTypeIcon, checkIcon;
-    final TextView resourceText, resourceCountBadge;
+    final TextView resourceText, resourceCountBadge, resourceFormatBadge, resourceFileSize;
+    final com.google.android.material.progressindicator.LinearProgressIndicator resourceProgressBar;
     final View checkContainer;
 
     ViewHolder(@NonNull View itemView) {
@@ -224,9 +269,30 @@ public class Resource extends RecyclerView.Adapter<Resource.ViewHolder> {
       resourceImage = itemView.findViewById(R.id.resourceImage);
       resourceTypeIcon = itemView.findViewById(R.id.resourceTypeIcon);
       resourceCountBadge = itemView.findViewById(R.id.resourceCountBadge);
+      resourceFormatBadge = itemView.findViewById(R.id.resourceFormatBadge);
+      resourceFileSize = itemView.findViewById(R.id.resourceFileSize);
+      resourceProgressBar = itemView.findViewById(R.id.resourceProgressBar);
       resourceText = itemView.findViewById(R.id.resourceText);
       checkContainer = itemView.findViewById(R.id.resourceCheckContainer);
       checkIcon = itemView.findViewById(R.id.resourceCheckIcon);
     }
+  }
+
+  private static String formatSize(long bytes) {
+    if (bytes <= 0) {
+      return "";
+    }
+    if (bytes < 1024) {
+      return bytes + " B";
+    }
+    double kb = bytes / 1024.0;
+    if (kb < 1024) {
+      return String.format(Locale.ROOT, "%.1f KB", kb);
+    }
+    double mb = kb / 1024.0;
+    if (mb < 1024) {
+      return String.format(Locale.ROOT, "%.1f MB", mb);
+    }
+    return String.format(Locale.ROOT, "%.2f GB", mb / 1024.0);
   }
 }

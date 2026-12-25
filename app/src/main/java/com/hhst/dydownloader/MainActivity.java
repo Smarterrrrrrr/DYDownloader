@@ -42,6 +42,9 @@ public class MainActivity extends AppCompatActivity {
     setContentView(R.layout.activity_main);
 
     DownloadQueue.init(this);
+    if (AppPrefs.shouldEnableFloatingWindow(this) && FloatingBubbleService.isAvailable(this)) {
+      FloatingBubbleService.start(this);
+    }
     getOnBackPressedDispatcher()
         .addCallback(
             this,

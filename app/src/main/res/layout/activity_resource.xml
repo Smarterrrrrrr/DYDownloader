@@ -29,6 +29,16 @@
             android:paddingHorizontal="12dp"
             android:paddingBottom="10dp">
 
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnCollapse"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_gravity="end"
+                android:minHeight="40dp"
+                android:text="@string/collapse"
+                android:visibility="gone" />
+
             <TextView
                 android:id="@+id/resourceName"
                 android:layout_width="match_parent"

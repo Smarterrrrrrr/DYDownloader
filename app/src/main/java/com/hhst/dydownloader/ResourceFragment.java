@@ -1,5 +1,7 @@
 package com.hhst.dydownloader;
 
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
@@ -44,8 +46,10 @@ import com.hhst.dydownloader.util.StorageReference;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -79,6 +83,8 @@ public class ResourceFragment extends Fragment
   private final Set<String> queuedKeys = new HashSet<>();
   private final Set<String> completedQueueKeys = new HashSet<>();
   private final Set<String> downloadedKeys = new HashSet<>();
+  private final Map<String, Integer> progressByKey = new HashMap<>();
+  private final Map<String, Long> sizeByKey = new HashMap<>();
   private final Handler mainHandler = new Handler(Looper.getMainLooper());
   private final List<ResourceItem> allResourceList = new ArrayList<>();
   private List<ResourceItem> resourceList = new ArrayList<>();
@@ -110,6 +116,8 @@ public class ResourceFragment extends Fragment
   private ExecutorService dbExecutor;
   private ResourceDao resourceDao;
   private MediaFilter mediaFilter = MediaFilter.ALL;
+  private ClipboardManager clipboard;
+  private ClipboardManager.OnPrimaryClipChangedListener clipboardListener;
 
   public static ResourceFragment newInstance(String title, String referrer, Long resourceId) {
     return newInstance(title, referrer, resourceId, null);
@@ -220,6 +228,7 @@ public class ResourceFragment extends Fragment
     loadGeneration++;
     mediaStateGeneration++;
     cancelInFlightLoad();
+    removeClipboardListener();
     if (getActivity() instanceof ResourceActivity activity) {
       activity.setPagingActive(false);
     }
@@ -288,6 +297,11 @@ public class ResourceFragment extends Fragment
         pagingFooter.loadMore();
       }
     }
+    mainHandler.postDelayed(this::checkClipboardForNewLink, 300);
+  }
+
+  private void checkClipboardForNewLink() {
+    onClipboardChanged();
   }
 
   @Nullable
@@ -353,6 +367,76 @@ public class ResourceFragment extends Fragment
       loadingProgress.setVisibility(View.GONE);
       updateEmptyView();
     }
+    registerClipboardListener();
+  }
+
+  private void registerClipboardListener() {
+    if (clipboard != null) {
+      return;
+    }
+    clipboard =
+        (ClipboardManager) requireContext().getSystemService(Context.CLIPBOARD_SERVICE);
+    if (clipboard == null) {
+      return;
+    }
+    clipboardListener = this::onClipboardChanged;
+    clipboard.addPrimaryClipChangedListener(clipboardListener);
+  }
+
+  private void removeClipboardListener() {
+    if (clipboard != null && clipboardListener != null) {
+      clipboard.removePrimaryClipChangedListener(clipboardListener);
+    }
+    clipboard = null;
+    clipboardListener = null;
+  }
+
+  private void onClipboardChanged() {
+    if (isFromHome() || !isAdded() || getView() == null) {
+      return;
+    }
+    String text = readClipboardText();
+    if (text == null || !LinkResolver.containsSupportedLink(text)) {
+      return;
+    }
+    String currentKey = AppPrefs.canonicalClipboardKey(text);
+    String lastKey = AppPrefs.canonicalClipboardKey(shareLink);
+    if (currentKey.equals(lastKey)) {
+      return;
+    }
+    parseNewLink(text);
+  }
+
+  private String readClipboardText() {
+    ClipboardManager mgr = clipboard;
+    if (mgr == null || !mgr.hasPrimaryClip()) {
+      return null;
+    }
+    CharSequence clip = mgr.getPrimaryClip().getItemAt(0).coerceToText(requireContext());
+    if (clip == null) {
+      return null;
+    }
+    String text = clip.toString().trim();
+    return text.isEmpty() ? null : text;
+  }
+
+  private void parseNewLink(String text) {
+    shareLink = text;
+    accountId = null;
+    accountCursor = null;
+    resolvedLinkKind = LinkKind.UNKNOWN;
+    douyinSession = null;
+    tikTokDownloader = null;
+    sessionCookie = null;
+    allResourceList.clear();
+    resourceList.clear();
+    selectedKeys.clear();
+    title = getString(R.string.resources);
+    if (getActivity() instanceof ResourceActivity activity) {
+      activity.setResourceTitle(title);
+    }
+    applyResourceFilter();
+    startConcurrentLoading(text);
   }
 
   private void updatePagingButton(int label) {
@@ -1238,7 +1322,8 @@ public class ResourceFragment extends Fragment
       String thumbnailUrl,
       String sourceKey,
       List<String> downloadUrls,
-      String storageDir) {
+      String storageDir,
+      long fileSize) {
     return new ResourceItem(
         profile.platform(),
         null,
@@ -1257,7 +1342,8 @@ public class ResourceFragment extends Fragment
         type == CardType.PHOTO,
         "",
         storageDir,
-        profile.authorSecUserId());
+        profile.authorSecUserId(),
+        fileSize);
   }
 
   private List<ResourceItem> createVideoItems(
@@ -1274,7 +1360,8 @@ public class ResourceFragment extends Fragment
             profile.thumbnailUrl(),
             profile.awemeId() + "#video",
             profile.downloadUrls(),
-            storageDir));
+            storageDir,
+            profile.sizeAt(0)));
     if (profile.thumbnailUrl() != null && !profile.thumbnailUrl().isBlank()) {
       items.add(
           createMediaItem(
@@ -1284,7 +1371,8 @@ public class ResourceFragment extends Fragment
               profile.thumbnailUrl(),
               profile.awemeId() + "#cover",
               List.of(profile.thumbnailUrl()),
-              storageDir));
+              storageDir,
+              0L));
     }
     return items;
   }
@@ -1321,7 +1409,8 @@ public class ResourceFragment extends Fragment
               thumbnailUrl,
               livePhoto ? liveSourceKey : photoSourceKey,
               downloadUrls,
-              storageDir));
+              storageDir,
+              profile.sizeAt(i)));
     }
     return photoItems;
   }
@@ -1389,6 +1478,24 @@ public class ResourceFragment extends Fragment
   @Override
   public boolean isDownloaded(ResourceItem item) {
     return item != null && downloadedKeys.contains(item.key());
+  }
+
+  @Override
+  public int getProgress(ResourceItem item) {
+    if (item == null) {
+      return -1;
+    }
+    Integer progress = progressByKey.get(item.key());
+    return progress == null ? -1 : progress;
+  }
+
+  @Override
+  public long getFileSize(ResourceItem item) {
+    if (item == null) {
+      return -1;
+    }
+    Long size = sizeByKey.get(item.key());
+    return size == null ? -1 : size;
   }
 
   private void toggleSelectAll() {
@@ -1535,15 +1642,37 @@ public class ResourceFragment extends Fragment
   private void applyQueueState(List<DownloadTask> tasks, boolean forceDownloadedRefresh) {
     Set<String> nextQueuedKeys = new HashSet<>();
     Set<String> nextCompletedKeys = new HashSet<>();
+    Map<String, Integer> nextProgress = new HashMap<>();
+    Map<String, Long> nextSize = new HashMap<>();
     if (tasks != null) {
       for (DownloadTask task : tasks) {
         String resourceKey = task.getResourceKey();
         if (resourceKey == null || resourceKey.isBlank()) {
           continue;
         }
+        long totalBytes = task.getTotalBytes();
         switch (task.getStatus()) {
-          case QUEUED, DOWNLOADING -> nextQueuedKeys.add(resourceKey);
-          case COMPLETED -> nextCompletedKeys.add(resourceKey);
+          case QUEUED -> {
+            nextQueuedKeys.add(resourceKey);
+            nextProgress.put(resourceKey, 0);
+            if (totalBytes > 0) {
+              nextSize.put(resourceKey, totalBytes);
+            }
+          }
+          case DOWNLOADING -> {
+            nextQueuedKeys.add(resourceKey);
+            nextProgress.put(resourceKey, task.getProgress());
+            if (totalBytes > 0) {
+              nextSize.put(resourceKey, totalBytes);
+            }
+          }
+          case COMPLETED -> {
+            nextCompletedKeys.add(resourceKey);
+            nextProgress.put(resourceKey, 100);
+            if (totalBytes > 0) {
+              nextSize.put(resourceKey, totalBytes);
+            }
+          }
           case FAILED -> {}
         }
       }
@@ -1551,14 +1680,24 @@ public class ResourceFragment extends Fragment
 
     boolean queuedChanged = !queuedKeys.equals(nextQueuedKeys);
     boolean completedChanged = !completedQueueKeys.equals(nextCompletedKeys);
+    boolean progressChanged = !progressByKey.equals(nextProgress);
+    boolean sizeChanged = !sizeByKey.equals(nextSize);
 
     if (queuedChanged) {
       queuedKeys.clear();
       queuedKeys.addAll(nextQueuedKeys);
       selectedKeys.removeAll(queuedKeys);
-      if (adapter != null) {
-        adapter.refreshSelectionState();
-      }
+    }
+    if (progressChanged) {
+      progressByKey.clear();
+      progressByKey.putAll(nextProgress);
+    }
+    if (sizeChanged) {
+      sizeByKey.clear();
+      sizeByKey.putAll(nextSize);
+    }
+    if ((queuedChanged || progressChanged || sizeChanged) && adapter != null) {
+      adapter.refreshSelectionState();
     }
     if (completedChanged) {
       completedQueueKeys.clear();

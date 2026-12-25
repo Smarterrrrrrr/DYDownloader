@@ -391,12 +391,14 @@ public final class DouyinDownloader {
     List<String> thumbnailUrls;
     List<String> downloadUrls;
     List<MediaType> imageMediaTypes;
+    List<Long> downloadSizes;
 
     if (mediaType == MediaType.IMAGE) {
       ImageAssetCollection imageAssets = collectImageAssets(aweme);
       thumbnailUrls = imageAssets.thumbnailUrls();
       downloadUrls = imageAssets.downloadUrls();
       imageMediaTypes = imageAssets.mediaTypes();
+      downloadSizes = imageAssets.sizes();
       if (thumbnailUrls.isEmpty()) {
         thumbnailUrls = collectThumbnailUrls(aweme);
       }
@@ -404,6 +406,7 @@ public final class DouyinDownloader {
       thumbnailUrls = collectThumbnailUrls(aweme);
       downloadUrls = collectVideoUrlCandidates(aweme);
       imageMediaTypes = List.of();
+      downloadSizes = List.of(collectVideoSize(aweme));
     }
     String thumbnailUrl = thumbnailUrls.isEmpty() ? "" : thumbnailUrls.get(0);
 
@@ -419,7 +422,50 @@ public final class DouyinDownloader {
         thumbnailUrl,
         thumbnailUrls,
         downloadUrls,
-        imageMediaTypes);
+        imageMediaTypes,
+        downloadSizes);
+  }
+
+  private long collectVideoSize(JsonNode aweme) {
+    JsonNode bitRates = aweme.path("video").path("bit_rate");
+    long bestSize = 0L;
+    int bestRes = -1;
+    int bestFps = -1;
+    int bestBitrate = -1;
+    if (bitRates.isArray()) {
+      for (JsonNode bitRate : bitRates) {
+        JsonNode playAddr = bitRate.path("play_addr");
+        long size = playAddr.path("data_size").asLong(-1);
+        if (size <= 0) {
+          continue;
+        }
+        int res = Math.max(playAddr.path("height").asInt(-1), playAddr.path("width").asInt(-1));
+        int fps = bitRate.path("FPS").asInt(-1);
+        int bitrate = bitRate.path("bit_rate").asInt(-1);
+        boolean better =
+            bestSize <= 0
+                || res > bestRes
+                || (res == bestRes && fps > bestFps)
+                || (res == bestRes && fps == bestFps && bitrate > bestBitrate)
+                || (res == bestRes
+                    && fps == bestFps
+                    && bitrate == bestBitrate
+                    && size > bestSize);
+        if (better) {
+          bestSize = size;
+          bestRes = res;
+          bestFps = fps;
+          bestBitrate = bitrate;
+        }
+      }
+    }
+    if (bestSize <= 0) {
+      bestSize = aweme.path("video").path("play_addr").path("data_size").asLong(0);
+    }
+    if (bestSize <= 0) {
+      bestSize = aweme.path("video").path("download_addr").path("data_size").asLong(0);
+    }
+    return Math.max(0L, bestSize);
   }
 
   private String resolveSecUserId(String sourceText, String resolvedUrl, String cookie)
@@ -1282,25 +1328,51 @@ public final class DouyinDownloader {
       if (image == null || image.isNull()) {
         continue;
       }
+      long dataSize = pickImageDataSize(image);
       Optional<String> livePhotoVideoUrl = pickLivePhotoVideoUrl(image);
       if (livePhotoVideoUrl.isPresent()) {
         String stillUrl =
             pickImageDownloadUrl(image).or(() -> pickImageThumbnailUrl(image)).orElse("");
-        assets.add(new ImageAsset(stillUrl, livePhotoVideoUrl.get(), MediaType.VIDEO));
+        assets.add(new ImageAsset(stillUrl, livePhotoVideoUrl.get(), MediaType.VIDEO, dataSize));
         continue;
       }
       String thumbnailUrl = pickImageThumbnailUrl(image).orElse("");
 
       Optional<String> imageUrl = pickImageDownloadUrl(image);
       if (imageUrl.isPresent()) {
-        assets.add(new ImageAsset(thumbnailUrl, imageUrl.get(), MediaType.IMAGE));
+        assets.add(new ImageAsset(thumbnailUrl, imageUrl.get(), MediaType.IMAGE, dataSize));
         continue;
       }
 
       if (!thumbnailUrl.isBlank()) {
-        assets.add(new ImageAsset(thumbnailUrl, thumbnailUrl, MediaType.IMAGE));
+        assets.add(new ImageAsset(thumbnailUrl, thumbnailUrl, MediaType.IMAGE, dataSize));
       }
     }
+  }
+
+  private long pickImageDataSize(JsonNode image) {
+    if (image == null || image.isNull()) {
+      return 0L;
+    }
+    String[][] paths = {
+      {"data_size"},
+      {"video", "play_addr", "data_size"},
+      {"video", "data_size"},
+      {"display_image", "data_size"},
+      {"owner_watermark_image", "data_size"},
+      {"download_addr", "data_size"}
+    };
+    for (String[] path : paths) {
+      JsonNode node = image;
+      for (String key : path) {
+        node = node.path(key);
+      }
+      long size = node.asLong(0L);
+      if (size > 0) {
+        return size;
+      }
+    }
+    return 0L;
   }
 
   private Optional<String> pickImageDownloadUrl(JsonNode image) {
@@ -1400,10 +1472,11 @@ public final class DouyinDownloader {
 
   private List<String> collectVideoUrlCandidates(JsonNode aweme) {
     LinkedHashSet<String> urls = new LinkedHashSet<>();
-    LinkedHashSet<String> playUris = new LinkedHashSet<>();
+    LinkedHashSet<String> qualityUris = new LinkedHashSet<>();
     List<VideoCandidate> qualityCandidates = new ArrayList<>();
 
-    JsonNode bitRates = aweme.path("video").path("bit_rate");
+    JsonNode video = aweme.path("video");
+    JsonNode bitRates = video.path("bit_rate");
     if (bitRates.isArray()) {
       for (JsonNode bitRate : bitRates) {
         JsonNode playAddr = bitRate.path("play_addr");
@@ -1411,7 +1484,7 @@ public final class DouyinDownloader {
         if (url.isEmpty()) {
           continue;
         }
-        playUris.add(playAddr.path("uri").asText("").trim());
+        qualityUris.add(playAddr.path("uri").asText("").trim());
         qualityCandidates.add(
             new VideoCandidate(
                 playAddr.path("height").asInt(-1),
@@ -1423,6 +1496,23 @@ public final class DouyinDownloader {
       }
     }
 
+    // The canonical play URI (used by the high-bitrate endpoint) comes first, then the rest.
+    LinkedHashSet<String> playUris = new LinkedHashSet<>();
+    String basePlayUri = video.path("play_addr").path("uri").asText("").trim();
+    if (!basePlayUri.isEmpty()) {
+      playUris.add(basePlayUri);
+    }
+    playUris.add(video.path("play_addr_h264").path("uri").asText("").trim());
+    for (String uri : qualityUris) {
+      playUris.add(uri);
+    }
+
+    // 1. Highest priority: the "improve_bitrate=1" high-definition stream.
+    for (String playUri : playUris) {
+      appendHighBitrateCandidates(urls, playUri);
+    }
+
+    // 2. Standard quality tiers, best first.
     qualityCandidates.sort(
         (a, b) -> {
           int cmp =
@@ -1440,22 +1530,33 @@ public final class DouyinDownloader {
           }
           return Long.compare(b.dataSize(), a.dataSize());
         });
-
     for (VideoCandidate candidate : qualityCandidates) {
       urls.add(candidate.url());
     }
 
-    appendUrlListCandidates(urls, aweme.path("video").path("play_addr").path("url_list"));
-    appendUrlListCandidates(urls, aweme.path("video").path("play_addr_h264").path("url_list"));
-    appendUrlListCandidates(urls, aweme.path("video").path("download_addr").path("url_list"));
+    // 3. Direct url_list entries.
+    appendUrlListCandidates(urls, video.path("play_addr").path("url_list"));
+    appendUrlListCandidates(urls, video.path("play_addr_h264").path("url_list"));
+    appendUrlListCandidates(urls, video.path("download_addr").path("url_list"));
 
-    playUris.add(aweme.path("video").path("play_addr").path("uri").asText("").trim());
-    playUris.add(aweme.path("video").path("play_addr_h264").path("uri").asText("").trim());
+    // 4. Fallback play-API URLs (1080p / 720p / default).
     for (String playUri : playUris) {
       appendPlayApiCandidates(urls, playUri);
     }
 
     return new ArrayList<>(urls);
+  }
+
+  private void appendHighBitrateCandidates(LinkedHashSet<String> urls, String playUri) {
+    if (playUri == null || playUri.trim().isEmpty()) {
+      return;
+    }
+    String encodedUri = quotePlus(playUri);
+    urls.add(
+        "https://aweme.snssdk.com/aweme/v1/play/?video_id="
+            + encodedUri
+            + "&line=0&ratio=default&watermark=0&media_type=4&improve_bitrate=1&is_play_url=1"
+            + "&source=PackSourceEnum_AWEME_DETAIL");
   }
 
   private void appendPlayApiCandidates(LinkedHashSet<String> urls, String playUri) {
@@ -1560,17 +1661,22 @@ public final class DouyinDownloader {
 
   private record SingleAwemeContext(String awemeId, JsonNode aweme) {}
 
-  private record ImageAsset(String thumbnailUrl, String downloadUrl, MediaType mediaType) {}
+  private record ImageAsset(
+      String thumbnailUrl, String downloadUrl, MediaType mediaType, long dataSize) {}
 
   private record ImageAssetCollection(
-      List<String> thumbnailUrls, List<String> downloadUrls, List<MediaType> mediaTypes) {
+      List<String> thumbnailUrls,
+      List<String> downloadUrls,
+      List<MediaType> mediaTypes,
+      List<Long> sizes) {
     private static ImageAssetCollection from(List<ImageAsset> assets) {
       if (assets == null || assets.isEmpty()) {
-        return new ImageAssetCollection(List.of(), List.of(), List.of());
+        return new ImageAssetCollection(List.of(), List.of(), List.of(), List.of());
       }
       List<String> thumbnails = new ArrayList<>(assets.size());
       List<String> downloads = new ArrayList<>(assets.size());
       List<MediaType> types = new ArrayList<>(assets.size());
+      List<Long> sizes = new ArrayList<>(assets.size());
       for (ImageAsset asset : assets) {
         if (asset == null) {
           continue;
@@ -1583,11 +1689,13 @@ public final class DouyinDownloader {
         thumbnails.add(thumbnailUrl);
         downloads.add(downloadUrl);
         types.add(asset.mediaType() == null ? MediaType.IMAGE : asset.mediaType());
+        sizes.add(Math.max(0L, asset.dataSize()));
       }
       return new ImageAssetCollection(
           Collections.unmodifiableList(thumbnails),
           Collections.unmodifiableList(downloads),
-          Collections.unmodifiableList(types));
+          Collections.unmodifiableList(types),
+          Collections.unmodifiableList(sizes));
     }
   }
 

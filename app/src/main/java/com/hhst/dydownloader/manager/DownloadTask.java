@@ -9,6 +9,7 @@ public class DownloadTask {
   private final long createdAt;
   private volatile Status status;
   private volatile int progress;
+  private volatile long totalBytes;
   private volatile String error;
 
   public DownloadTask(ResourceItem resourceItem) {
@@ -38,6 +39,7 @@ public class DownloadTask {
     DownloadTask copy = new DownloadTask(taskId, resourceItem, createdAt);
     copy.status = status;
     copy.progress = progress;
+    copy.totalBytes = totalBytes;
     copy.error = error;
     return copy;
   }
@@ -60,6 +62,14 @@ public class DownloadTask {
 
   public void setProgress(int progress) {
     this.progress = progress;
+  }
+
+  public long getTotalBytes() {
+    return totalBytes;
+  }
+
+  public void setTotalBytes(long totalBytes) {
+    this.totalBytes = totalBytes;
   }
 
   public String getError() {
