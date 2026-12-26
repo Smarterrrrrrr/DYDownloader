@@ -5,20 +5,46 @@
     android:layout_width="64dp"
     android:layout_height="64dp"
     android:contentDescription="@string/floating_window"
-    app:cardBackgroundColor="?attr/colorPrimaryContainer"
+    app:cardBackgroundColor="@android:color/transparent"
     app:cardCornerRadius="32dp"
     app:cardElevation="6dp"
     app:strokeColor="?attr/colorOutlineVariant"
     app:strokeWidth="1dp">
 
-    <ImageView
-        android:id="@+id/bubbleIcon"
-        android:layout_width="28dp"
-        android:layout_height="28dp"
-        android:layout_gravity="center"
-        android:contentDescription="@null"
-        android:importantForAccessibility="no"
-        android:src="@drawable/ic_download"
-        app:tint="?attr/colorOnPrimaryContainer" />
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent">
+
+        <com.hhst.dydownloader.WaterFillView
+            android:id="@+id/bubbleWater"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+
+        <ImageView
+            android:id="@+id/bubbleIcon"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:layout_gravity="center"
+            android:contentDescription="@null"
+            android:importantForAccessibility="no"
+            android:src="@drawable/ic_download"
+            app:tint="?attr/colorOnPrimaryContainer" />
+
+        <TextView
+            android:id="@+id/bubbleSizeText"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:maxLines="1"
+            android:paddingStart="4dp"
+            android:paddingEnd="4dp"
+            android:textColor="?attr/colorOnPrimary"
+            android:textStyle="bold"
+            android:visibility="gone"
+            app:autoSizeMaxTextSize="15sp"
+            app:autoSizeMinTextSize="7sp"
+            app:autoSizeStepGranularity="1sp"
+            app:autoSizeTextType="uniform" />
+    </FrameLayout>
 
 </com.google.android.material.card.MaterialCardView>

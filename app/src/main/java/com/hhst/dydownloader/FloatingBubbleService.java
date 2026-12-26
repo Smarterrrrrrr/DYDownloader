@@ -33,6 +33,7 @@ import com.hhst.dydownloader.douyin.AwemeProfile;
 import com.hhst.dydownloader.douyin.DouyinDownloader;
 import com.hhst.dydownloader.manager.DownloadQueue;
 import com.hhst.dydownloader.manager.DownloadTask;
+import com.hhst.dydownloader.manager.SourceKey;
 import com.hhst.dydownloader.model.AccountPage;
 import com.hhst.dydownloader.model.CardType;
 import com.hhst.dydownloader.model.Platform;
@@ -61,6 +62,7 @@ public class FloatingBubbleService extends Service implements DownloadQueue.List
   public static final String ACTION_PARSE = "com.hhst.dydownloader.action.PARSE";
 
   private static volatile boolean sPanelShown = false;
+  private static volatile FloatingBubbleService sInstance;
 
   private final Handler handler = new Handler(Looper.getMainLooper());
   private final Runnable longPressClose = this::closeBubble;
@@ -68,12 +70,41 @@ public class FloatingBubbleService extends Service implements DownloadQueue.List
   private WindowManager windowManager;
   private View bubbleView;
   private WindowManager.LayoutParams bubbleParams;
+  private WaterFillView bubbleWater;
+  private ImageView bubbleIcon;
+  private TextView bubbleSizeText;
   private float startX, startY, touchStartX, touchStartY;
   private boolean moved;
 
   private View panelView;
   private WindowManager.LayoutParams panelParams;
   private boolean panelShown;
+
+  private boolean loading;
+  private String titleText = "";
+  private String activeDirectKey;
+  private String activeDirectText;
+  private long activeDirectFallbackSize;
+  private boolean directFinishScheduled;
+  private boolean directCompletedNotified;
+
+  private final Runnable directDoneReset =
+      () -> {
+        directFinishScheduled = false;
+        if (activeDirectKey == null) {
+          return;
+        }
+        activeDirectKey = null;
+        activeDirectText = null;
+        activeDirectFallbackSize = 0L;
+        directCompletedNotified = false;
+        hideBubbleDoneSize();
+        if (bubbleWater != null) {
+          bubbleWater.reset();
+        } else {
+          applyBubbleIconTint(0f);
+        }
+      };
 
   private final ExecutorService parseExecutor =
       Executors.newSingleThreadExecutor(
@@ -111,6 +142,15 @@ public class FloatingBubbleService extends Service implements DownloadQueue.List
     context.stopService(new Intent(context, FloatingBubbleService.class));
   }
 
+  /** Applies a new bubble size preference without restarting the service. */
+  public static void notifyBubbleSizeChanged(Context context) {
+    FloatingBubbleService service = sInstance;
+    if (service == null) {
+      return;
+    }
+    service.handler.post(service::applyBubbleSizeFromPrefs);
+  }
+
   /** Called by the accessibility service when a new supported link is copied. */
   public static void requestParse(Context context, String text) {
     Intent intent =
@@ -131,6 +171,7 @@ public class FloatingBubbleService extends Service implements DownloadQueue.List
   @Override
   public void onCreate() {
     super.onCreate();
+    sInstance = this;
     windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
     startForegroundCompat();
     DownloadQueue.init(this);
@@ -148,7 +189,7 @@ public class FloatingBubbleService extends Service implements DownloadQueue.List
       if (sPanelShown) {
         String link = intent.getStringExtra("link");
         if (link != null && !link.isBlank()) {
-          parse(link);
+          parse(link, false);
         }
       }
       return START_STICKY;
@@ -159,7 +200,12 @@ public class FloatingBubbleService extends Service implements DownloadQueue.List
 
   @Override
   public void onDestroy() {
+    if (sInstance == this) {
+      sInstance = null;
+    }
     DownloadQueue.removeListener(this);
+    handler.removeCallbacks(directDoneReset);
+    handler.removeCallbacks(longPressClose);
     removePanel();
     removeBubble();
     parseExecutor.shutdownNow();
@@ -208,6 +254,12 @@ public class FloatingBubbleService extends Service implements DownloadQueue.List
     }
     Context themed = new ContextThemeWrapper(this, R.style.Theme_DYDownloader);
     bubbleView = LayoutInflater.from(themed).inflate(R.layout.view_floating_bubble, null);
+    bubbleWater = bubbleView.findViewById(R.id.bubbleWater);
+    bubbleIcon = bubbleView.findViewById(R.id.bubbleIcon);
+    bubbleSizeText = bubbleView.findViewById(R.id.bubbleSizeText);
+    if (bubbleWater != null) {
+      bubbleWater.setListener(this::applyBubbleIconTint);
+    }
     int sizePx = dp(bubbleSizeDp());
 
     int type = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY;
@@ -230,6 +282,27 @@ public class FloatingBubbleService extends Service implements DownloadQueue.List
       windowManager.addView(bubbleView, bubbleParams);
     } catch (Exception e) {
       bubbleView = null;
+      bubbleWater = null;
+      bubbleIcon = null;
+      return;
+    }
+    restoreBubbleDirectState();
+  }
+
+  private void applyBubbleSizeFromPrefs() {
+    if (bubbleView == null || bubbleParams == null || windowManager == null) {
+      return;
+    }
+    int sizePx = dp(bubbleSizeDp());
+    if (bubbleParams.width == sizePx && bubbleParams.height == sizePx) {
+      return;
+    }
+    bubbleParams.width = sizePx;
+    bubbleParams.height = sizePx;
+    applyBubbleSize(sizePx);
+    try {
+      windowManager.updateViewLayout(bubbleView, bubbleParams);
+    } catch (Exception ignored) {
     }
   }
 
@@ -270,8 +343,11 @@ public class FloatingBubbleService extends Service implements DownloadQueue.List
         windowManager.removeView(bubbleView);
       } catch (Exception ignored) {
       }
-      bubbleView = null;
     }
+    bubbleView = null;
+    bubbleWater = null;
+    bubbleIcon = null;
+    bubbleSizeText = null;
   }
 
   private boolean onBubbleTouch(View v, MotionEvent event) {
@@ -343,8 +419,47 @@ public class FloatingBubbleService extends Service implements DownloadQueue.List
       Toast.makeText(this, R.string.clipboard_no_link_accessibility, Toast.LENGTH_SHORT).show();
       return;
     }
-    expandPanel();
-    parse(text);
+    if (isActiveDirectDownload(text)) {
+      DownloadTask target = findTask(DownloadQueue.getTasks(), activeDirectKey);
+      if (target != null
+          && (target.getStatus() == DownloadTask.Status.QUEUED
+              || target.getStatus() == DownloadTask.Status.DOWNLOADING)) {
+        Toast.makeText(this, R.string.download_ongoing, Toast.LENGTH_SHORT).show();
+      }
+      return;
+    }
+    clearDirectTracking();
+    parse(text, true);
+  }
+
+  private boolean isActiveDirectDownload(String text) {
+    if (activeDirectKey == null || activeDirectText == null || !activeDirectText.equals(text)) {
+      return false;
+    }
+    DownloadTask target = findTask(DownloadQueue.getTasks(), activeDirectKey);
+    if (target == null) {
+      return false;
+    }
+    DownloadTask.Status status = target.getStatus();
+    // COMPLETED stays tracked during the short "show file size" window; clicking then must not
+    // restart the same download.
+    return status == DownloadTask.Status.QUEUED
+        || status == DownloadTask.Status.DOWNLOADING
+        || status == DownloadTask.Status.COMPLETED;
+  }
+
+  private void clearDirectTracking() {
+    handler.removeCallbacks(directDoneReset);
+    directFinishScheduled = false;
+    directCompletedNotified = false;
+    activeDirectKey = null;
+    activeDirectText = null;
+    activeDirectFallbackSize = 0L;
+    hideBubbleDoneSize();
+    if (bubbleWater != null) {
+      bubbleWater.resetImmediate();
+    }
+    applyBubbleIconTint(0f);
   }
 
   private void closeBubble() {
@@ -362,6 +477,14 @@ public class FloatingBubbleService extends Service implements DownloadQueue.List
     Context themed = new ContextThemeWrapper(this, R.style.Theme_DYDownloader);
     panelView = LayoutInflater.from(themed).inflate(R.layout.view_floating_panel, null);
     roundPanelCorners();
+    if (panelView instanceof BackAwarePanelLayout) {
+      ((BackAwarePanelLayout) panelView)
+          .setBackListener(
+              () -> {
+                collapsePanel();
+                return true;
+              });
+    }
 
     panelRecycler = panelView.findViewById(R.id.panelRecycler);
     panelTitle = panelView.findViewById(R.id.panelTitle);
@@ -369,6 +492,9 @@ public class FloatingBubbleService extends Service implements DownloadQueue.List
     panelLoading = panelView.findViewById(R.id.panelLoading);
     btnSelectAll = panelView.findViewById(R.id.btnPanelSelectAll);
     btnDownload = panelView.findViewById(R.id.btnPanelDownload);
+    if (panelTitle != null) {
+      panelTitle.setText(titleText);
+    }
 
     panelRecycler.setLayoutManager(new GridLayoutManager(this, 2));
     panelAdapter =
@@ -435,8 +561,8 @@ public class FloatingBubbleService extends Service implements DownloadQueue.List
             WindowManager.LayoutParams.MATCH_PARENT,
             (int) (screenHeight * 0.62f),
             type,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+            // Focusable while expanded so the system back key reaches the panel and collapses it.
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                 | WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
                 | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT);
@@ -446,6 +572,9 @@ public class FloatingBubbleService extends Service implements DownloadQueue.List
       windowManager.addView(panelView, panelParams);
       panelShown = true;
       sPanelShown = true;
+      panelView.setFocusable(true);
+      panelView.setFocusableInTouchMode(true);
+      panelView.requestFocus();
       refreshUi();
     } catch (Exception e) {
       panelView = null;
@@ -487,7 +616,7 @@ public class FloatingBubbleService extends Service implements DownloadQueue.List
 
   // ---- Parse ----
 
-  private void parse(String text) {
+  private void parse(String text, boolean fromBubble) {
     ResourceProbeRouter.Plan plan = ResourceProbeRouter.plan(text);
     if (!plan.supported()) {
       showError(getString(R.string.invalid_supported_link));
@@ -498,9 +627,9 @@ public class FloatingBubbleService extends Service implements DownloadQueue.List
     selectedKeys.clear();
     allItems.clear();
     queuedKeys.clear();
+    loading = true;
+    titleText = getString(R.string.resources);
     refreshUi();
-    setLoading(true);
-    setTitle(getString(R.string.resources));
 
     Platform platform = plan.platform();
     String cookie = AppPrefs.getCookie(this, platform);
@@ -566,14 +695,27 @@ public class FloatingBubbleService extends Service implements DownloadQueue.List
               items = items.get(0).children();
             }
             final List<ResourceItem> finalItems = items;
+            final boolean directEligible =
+                fromBubble && isDirectDownloadResult(finalItems, effectivePlan.kind());
             handler.post(
                 () -> {
                   if (generation != parseGeneration.get()) {
                     return;
                   }
+                  loading = false;
                   allItems.clear();
                   allItems.addAll(finalItems);
-                  setTitle(resolveTitle(finalItems));
+                  titleText = resolveTitle(finalItems);
+                  if (directEligible && finalItems.size() == 1) {
+                    // Video / single live photo: download straight from the bubble, no panel.
+                    startDirectDownload(finalItems.get(0), text);
+                    return;
+                  }
+                  if (!panelShown) {
+                    expandPanel();
+                    return;
+                  }
+                  setTitle(titleText);
                   setLoading(false);
                   refreshUi();
                 });
@@ -583,11 +725,182 @@ public class FloatingBubbleService extends Service implements DownloadQueue.List
                   if (generation != parseGeneration.get()) {
                     return;
                   }
-                  setLoading(false);
+                  loading = false;
                   showError(e.getMessage());
                 });
           }
         });
+  }
+
+  private boolean isDirectDownloadResult(List<ResourceItem> items, LinkResolver.LinkKind kind) {
+    if (kind != LinkResolver.LinkKind.WORK || items == null || items.size() != 1) {
+      return false;
+    }
+    ResourceItem item = items.get(0);
+    if (item == null || !item.isLeaf()) {
+      return false;
+    }
+    if (item.type() == CardType.VIDEO) {
+      return true;
+    }
+    // A single live photo (or a single static image) on its own downloads straight from the bubble;
+    // mixed live+photo and multi-image posts stay on the panel.
+    return item.type() == CardType.PHOTO || SourceKey.liveIndex(item.sourceKey()) >= 0;
+  }
+
+  private void startDirectDownload(ResourceItem item, String sourceText) {
+    if (item == null) {
+      return;
+    }
+    if (bubbleView == null) {
+      showBubble();
+    }
+    handler.removeCallbacks(directDoneReset);
+    directFinishScheduled = false;
+    directCompletedNotified = false;
+    activeDirectKey = item.key();
+    activeDirectText = sourceText == null ? "" : sourceText;
+    activeDirectFallbackSize = Math.max(0L, item.fileSize());
+    hideBubbleDoneSize();
+    DownloadQueue.addAll(List.of(item));
+    refreshQueuedState();
+    handleDirectProgress(DownloadQueue.getTasks());
+    Toast.makeText(this, R.string.download_ongoing, Toast.LENGTH_SHORT).show();
+  }
+
+  private void handleDirectProgress(List<DownloadTask> tasks) {
+    if (activeDirectKey == null) {
+      return;
+    }
+    DownloadTask target = findTask(tasks, activeDirectKey);
+    if (target == null) {
+      clearDirectTracking();
+      return;
+    }
+    DownloadTask.Status status = target.getStatus();
+    if (status == DownloadTask.Status.QUEUED) {
+      setBubbleWaterProgress(0);
+    } else if (status == DownloadTask.Status.DOWNLOADING) {
+      setBubbleWaterProgress(Math.max(1, target.getProgress()));
+    } else if (status == DownloadTask.Status.COMPLETED) {
+      setBubbleWaterProgress(100);
+      showBubbleDoneSize(resolveDirectSize(target));
+      if (!directCompletedNotified) {
+        directCompletedNotified = true;
+        Toast.makeText(this, R.string.bubble_direct_download_done, Toast.LENGTH_SHORT).show();
+      }
+      if (!directFinishScheduled) {
+        directFinishScheduled = true;
+        handler.postDelayed(directDoneReset, AppPrefs.getBubbleDoneHoldMs(this));
+      }
+    } else if (status == DownloadTask.Status.FAILED) {
+      clearDirectTracking();
+      Toast.makeText(this, R.string.bubble_direct_download_failed, Toast.LENGTH_SHORT).show();
+    }
+  }
+
+  private void setBubbleWaterProgress(int percent) {
+    if (bubbleView == null) {
+      showBubble();
+    }
+    if (bubbleWater != null) {
+      bubbleWater.setProgress(percent);
+    }
+  }
+
+  private void restoreBubbleDirectState() {
+    if (activeDirectKey == null) {
+      applyBubbleIconTint(0f);
+      return;
+    }
+    DownloadTask target = findTask(DownloadQueue.getTasks(), activeDirectKey);
+    if (target == null) {
+      clearDirectTracking();
+      return;
+    }
+    DownloadTask.Status status = target.getStatus();
+    if (status == DownloadTask.Status.QUEUED) {
+      setBubbleWaterProgress(0);
+    } else if (status == DownloadTask.Status.DOWNLOADING) {
+      setBubbleWaterProgress(Math.max(1, target.getProgress()));
+    } else if (status == DownloadTask.Status.COMPLETED) {
+      setBubbleWaterProgress(100);
+      showBubbleDoneSize(resolveDirectSize(target));
+    } else {
+      clearDirectTracking();
+    }
+  }
+
+  private long resolveDirectSize(DownloadTask task) {
+    long bytes = task == null ? 0L : task.getTotalBytes();
+    return bytes > 0 ? bytes : activeDirectFallbackSize;
+  }
+
+  private void showBubbleDoneSize(long bytes) {
+    if (bubbleView == null) {
+      showBubble();
+    }
+    if (bubbleSizeText == null) {
+      return;
+    }
+    bubbleSizeText.setText(
+        bytes > 0L ? formatBubbleSize(bytes) : getString(R.string.bubble_done_label));
+    bubbleSizeText.setVisibility(View.VISIBLE);
+    if (bubbleIcon != null) {
+      bubbleIcon.setVisibility(View.INVISIBLE);
+    }
+  }
+
+  private void hideBubbleDoneSize() {
+    if (bubbleSizeText != null) {
+      bubbleSizeText.setVisibility(View.GONE);
+    }
+    if (bubbleIcon != null) {
+      bubbleIcon.setVisibility(View.VISIBLE);
+    }
+  }
+
+  private static String formatBubbleSize(long bytes) {
+    if (bytes <= 0) {
+      return "";
+    }
+    if (bytes < 1024) {
+      return bytes + "B";
+    }
+    double kb = bytes / 1024.0;
+    if (kb < 1024) {
+      return String.format(java.util.Locale.ROOT, "%.0fKB", kb);
+    }
+    double mb = kb / 1024.0;
+    if (mb < 1024) {
+      return String.format(java.util.Locale.ROOT, "%.1fMB", mb);
+    }
+    return String.format(java.util.Locale.ROOT, "%.2fGB", mb / 1024.0);
+  }
+
+  private void applyBubbleIconTint(float level) {
+    if (bubbleIcon == null) {
+      return;
+    }
+    boolean covered = level > 0.45f;
+    int attr =
+        covered
+            ? com.google.android.material.R.attr.colorOnPrimary
+            : com.google.android.material.R.attr.colorOnPrimaryContainer;
+    int color = MaterialColors.getColor(bubbleIcon, attr);
+    bubbleIcon.setColorFilter(color);
+  }
+
+  private static DownloadTask findTask(List<DownloadTask> tasks, String resourceKey) {
+    if (tasks == null || resourceKey == null) {
+      return null;
+    }
+    for (DownloadTask task : tasks) {
+      if (resourceKey.equals(task.getResourceKey())) {
+        return task;
+      }
+    }
+    return null;
   }
 
   private String resolveTitle(List<ResourceItem> items) {
@@ -601,9 +914,14 @@ public class FloatingBubbleService extends Service implements DownloadQueue.List
   }
 
   private void showError(String message) {
-    setLoading(false);
+    loading = false;
+    String text = message == null ? getString(R.string.resource_load_failed_title) : message;
+    if (!panelShown) {
+      Toast.makeText(this, text, Toast.LENGTH_SHORT).show();
+      return;
+    }
     if (panelEmpty != null) {
-      panelEmpty.setText(message == null ? getString(R.string.resource_load_failed_title) : message);
+      panelEmpty.setText(text);
       panelEmpty.setVisibility(View.VISIBLE);
     }
     refreshUi();
@@ -655,6 +973,8 @@ public class FloatingBubbleService extends Service implements DownloadQueue.List
     if (added == 0) {
       Toast.makeText(this, R.string.resource_already_in_downloads, Toast.LENGTH_SHORT).show();
     } else {
+      // Collapse the half-screen panel automatically once the download starts.
+      collapsePanel();
       Toast.makeText(this, getString(R.string.download_ongoing), Toast.LENGTH_SHORT).show();
     }
   }
@@ -662,6 +982,7 @@ public class FloatingBubbleService extends Service implements DownloadQueue.List
   @Override
   public void onQueueChanged(List<DownloadTask> tasks) {
     refreshQueuedState(tasks);
+    handleDirectProgress(tasks);
   }
 
   private void refreshQueuedState() {
@@ -715,14 +1036,17 @@ public class FloatingBubbleService extends Service implements DownloadQueue.List
     panelAdapter.submitList(new ArrayList<>(allItems));
     panelAdapter.refreshSelectionState();
     boolean empty = allItems.isEmpty();
-    panelEmpty.setVisibility(empty && panelLoading.getVisibility() != View.VISIBLE
-        ? View.VISIBLE : View.GONE);
+    if (panelLoading != null) {
+      panelLoading.setVisibility(loading ? View.VISIBLE : View.GONE);
+    }
+    panelEmpty.setVisibility(empty && !loading ? View.VISIBLE : View.GONE);
     boolean selectable = !allItems.isEmpty();
     btnSelectAll.setEnabled(selectable);
     btnDownload.setEnabled(!selectedKeys.isEmpty());
   }
 
   private void setLoading(boolean loading) {
+    this.loading = loading;
     if (panelLoading != null) {
       panelLoading.setVisibility(loading ? View.VISIBLE : View.GONE);
     }
@@ -732,8 +1056,9 @@ public class FloatingBubbleService extends Service implements DownloadQueue.List
   }
 
   private void setTitle(String title) {
+    titleText = title == null ? "" : title;
     if (panelTitle != null) {
-      panelTitle.setText(title);
+      panelTitle.setText(titleText);
     }
   }
 

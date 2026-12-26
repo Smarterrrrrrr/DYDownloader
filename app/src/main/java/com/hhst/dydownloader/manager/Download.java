@@ -141,7 +141,9 @@ public class Download {
 
       Http httpDownloader =
           new Http(
-              httpClient, PlatformRequestContexts.forPlatform(item.platform(), cookie));
+              httpClient,
+              PlatformRequestContexts.forPlatform(item.platform(), cookie),
+              task.cancelSignal());
 
       List<DownloadedAsset> assets =
           payload.imagePost()
@@ -155,6 +157,10 @@ public class Download {
     } catch (CancellationException ignored) {
       // The queue owns cancellation; removed tasks must not be persisted again.
     } catch (Exception e) {
+      if (task.isCancelled()) {
+        // Task was removed from the queue while downloading; its requests were cancelled.
+        return;
+      }
       Log.e(TAG, "Download failed for " + describeTask(task), e);
       String errorMsg = getCompactErrorMessage(e);
       task.setStatus(DownloadTask.Status.FAILED);
@@ -428,6 +434,9 @@ public class Download {
             downloadStorage.storeDownloadedFile(out, relativeDir, out.getName(), "video/mp4");
         return List.of(new DownloadedAsset(MediaType.VIDEO, mediaReference, false));
       } catch (IOException e) {
+        if (task.isCancelled()) {
+          throw e;
+        }
         last = e;
       }
     }

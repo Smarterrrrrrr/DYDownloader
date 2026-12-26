@@ -52,7 +52,7 @@ public final class ProfileItemFactory {
     if (profile.mediaType() == MediaType.IMAGE) {
       return createPhotoItems(context, profile, parentTitle, storageDir);
     }
-    return createVideoItems(context, profile, parentTitle, storageDir);
+    return createVideoItems(profile, parentTitle, storageDir);
   }
 
   private static ResourceItem createMediaItem(
@@ -87,11 +87,13 @@ public final class ProfileItemFactory {
   }
 
   private static List<ResourceItem> createVideoItems(
-      Context context, AwemeProfile profile, String parentTitle, String storageDir) {
+      AwemeProfile profile, String parentTitle, String storageDir) {
     if (profile.downloadUrls().isEmpty()) {
       return List.of();
     }
-    List<ResourceItem> items = new ArrayList<>(2);
+    // A video work resolves to the single video item only; its cover image is not parsed as an
+    // extra resource.
+    List<ResourceItem> items = new ArrayList<>(1);
     items.add(
         createMediaItem(
             profile,
@@ -102,18 +104,6 @@ public final class ProfileItemFactory {
             profile.downloadUrls(),
             storageDir,
             profile.sizeAt(0)));
-    if (profile.thumbnailUrl() != null && !profile.thumbnailUrl().isBlank()) {
-      items.add(
-          createMediaItem(
-              profile,
-              context.getString(R.string.resource_video_cover_label, parentTitle),
-              CardType.PHOTO,
-              profile.thumbnailUrl(),
-              profile.awemeId() + "#cover",
-              List.of(profile.thumbnailUrl()),
-              storageDir,
-              0L));
-    }
     return items;
   }
 

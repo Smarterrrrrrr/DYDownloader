@@ -1,5 +1,6 @@
 package com.hhst.dydownloader.manager;
 
+import com.hhst.dydownloader.downloader.Http;
 import com.hhst.dydownloader.model.ResourceItem;
 import java.util.UUID;
 
@@ -11,6 +12,7 @@ public class DownloadTask {
   private volatile int progress;
   private volatile long totalBytes;
   private volatile String error;
+  private final Http.CancelSignal cancelSignal = new Http.CancelSignal();
 
   public DownloadTask(ResourceItem resourceItem) {
     this(resolveTaskId(resourceItem), resourceItem, System.currentTimeMillis());
@@ -70,6 +72,18 @@ public class DownloadTask {
 
   public void setTotalBytes(long totalBytes) {
     this.totalBytes = totalBytes;
+  }
+
+  public Http.CancelSignal cancelSignal() {
+    return cancelSignal;
+  }
+
+  public void cancel() {
+    cancelSignal.cancel();
+  }
+
+  public boolean isCancelled() {
+    return cancelSignal.isCancelled();
   }
 
   public String getError() {

@@ -226,6 +226,7 @@ public final class DownloadQueue {
         continue;
       }
       iterator.remove();
+      existing.cancel();
       removedTaskKeys.add(existing.getKey());
     }
 

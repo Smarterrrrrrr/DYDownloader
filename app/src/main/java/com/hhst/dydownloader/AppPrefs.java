@@ -33,6 +33,8 @@ public final class AppPrefs {
   public static final String KEY_FLOATING_SIZE = "floating_size";
   public static final String KEY_FLOATING_X = "floating_x";
   public static final String KEY_FLOATING_Y = "floating_y";
+  public static final String KEY_BUBBLE_DONE_HOLD = "bubble_done_hold";
+  public static final int DEFAULT_BUBBLE_DONE_HOLD_MS = 800;
   private static final String KEY_DOUYIN_MOBILE_DEVICE = "douyin_mobile_device";
   private static final String TAG = "AppPrefs";
   private static final String KEY_DOUYIN_COOKIE_ENCRYPTED = "cookie_encrypted";
@@ -264,6 +266,16 @@ public final class AppPrefs {
 
   public static void setFloatingBubblePosition(Context context, int x, int y) {
     prefs(context).edit().putInt(KEY_FLOATING_X, x).putInt(KEY_FLOATING_Y, y).apply();
+  }
+
+  /** How long the final file size stays visible on the bubble after a direct download (ms). */
+  public static int getBubbleDoneHoldMs(Context context) {
+    return prefs(context).getInt(KEY_BUBBLE_DONE_HOLD, DEFAULT_BUBBLE_DONE_HOLD_MS);
+  }
+
+  public static void setBubbleDoneHoldMs(Context context, int ms) {
+    int clamped = Math.max(100, Math.min(10000, ms));
+    prefs(context).edit().putInt(KEY_BUBBLE_DONE_HOLD, clamped).apply();
   }
 
   public static String getLastAutoOpenedClipboardLink(Context context) {

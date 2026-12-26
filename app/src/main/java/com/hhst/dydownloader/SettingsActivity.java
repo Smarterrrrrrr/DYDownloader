@@ -6,6 +6,7 @@ import android.os.Bundle;
 import android.provider.Settings;
 import android.view.View;
 import android.widget.TextView;
+import android.widget.Toast;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
@@ -19,7 +20,8 @@ import java.util.concurrent.Executors;
 public class SettingsActivity extends AppCompatActivity {
   private final ExecutorService cacheExecutor = Executors.newSingleThreadExecutor();
   private TextView currentLanguage, cacheText, downloadSubdirectoriesSummary,
-      clipboardAutoOpenSummary, fileNamingSummary, floatingWindowSummary, floatingSizeValue;
+      clipboardAutoOpenSummary, fileNamingSummary, floatingWindowSummary, floatingSizeValue,
+      floatingDoneHoldValue;
   private MaterialSwitch downloadSubdirectoriesSwitch, clipboardAutoOpenSwitch,
       floatingWindowSwitch;
   private boolean updatingSwitches;
@@ -64,6 +66,7 @@ public class SettingsActivity extends AppCompatActivity {
     floatingWindowSummary = findViewById(R.id.floatingWindowSummary);
     floatingWindowSwitch = findViewById(R.id.floatingWindowSwitch);
     floatingSizeValue = findViewById(R.id.floatingSizeValue);
+    floatingDoneHoldValue = findViewById(R.id.floatingDoneHoldValue);
 
     findViewById(R.id.layoutLanguage).setOnClickListener(v -> showLanguageDialog());
     bindSwitchRow(
@@ -83,6 +86,8 @@ public class SettingsActivity extends AppCompatActivity {
     findViewById(R.id.layoutFileNaming).setOnClickListener(v -> showFileNameTemplateDialog());
     findViewById(R.id.layoutFloatingWindow).setOnClickListener(v -> onFloatingWindowRowClick());
     findViewById(R.id.layoutFloatingSize).setOnClickListener(v -> showFloatingSizeDialog());
+    findViewById(R.id.layoutFloatingDoneHold)
+        .setOnClickListener(v -> showFloatingDoneHoldDialog());
     findViewById(R.id.layoutAccessibility)
         .setOnClickListener(v -> ClipboardAccessibilityService.openSettings(this));
     findViewById(R.id.layoutClearCache).setOnClickListener(v -> showClearCacheDialog());
@@ -103,6 +108,7 @@ public class SettingsActivity extends AppCompatActivity {
     updateFileNameTemplate();
     updateFloatingWindowSetting();
     updateFloatingSize();
+    updateFloatingDoneHold();
     updateCacheSize();
   }
 
@@ -309,14 +315,66 @@ public class SettingsActivity extends AppCompatActivity {
             (dialog, which) -> {
               AppPrefs.setFloatingBubbleSize(this, which);
               updateFloatingSize();
-              if (AppPrefs.shouldEnableFloatingWindow(this) && FloatingBubbleService.isAvailable(this)) {
-                FloatingBubbleService.stop(this);
-                FloatingBubbleService.start(this);
+              if (AppPrefs.shouldEnableFloatingWindow(this)) {
+                // Resize the visible bubble in place so ongoing downloads keep their progress UI.
+                FloatingBubbleService.notifyBubbleSizeChanged(this);
               }
               dialog.dismiss();
             })
         .setNegativeButton(R.string.dialog_cancel, null)
         .show();
+  }
+
+  private void showFloatingDoneHoldDialog() {
+    View view = getLayoutInflater().inflate(R.layout.dialog_bubble_done_hold, null);
+    var input = (TextInputEditText) view.findViewById(R.id.bubbleDoneHoldInput);
+    input.setText(formatHoldInput(AppPrefs.getBubbleDoneHoldMs(this)));
+    input.setSelection(input.getText().length());
+    new MaterialAlertDialogBuilder(this)
+        .setTitle(R.string.floating_done_hold_title)
+        .setView(view)
+        .setPositiveButton(
+            R.string.dialog_ok,
+            (dialog, which) -> {
+              String raw =
+                  input.getText() == null
+                      ? ""
+                      : input.getText().toString().trim().replace(',', '.');
+              double sec;
+              try {
+                sec = Double.parseDouble(raw);
+              } catch (Exception e) {
+                sec = -1;
+              }
+              if (sec < 0.1 || sec > 10) {
+                Toast.makeText(this, R.string.floating_done_hold_invalid, Toast.LENGTH_SHORT)
+                    .show();
+                return;
+              }
+              AppPrefs.setBubbleDoneHoldMs(this, (int) Math.round(sec * 1000));
+              updateFloatingDoneHold();
+            })
+        .setNegativeButton(R.string.dialog_cancel, null)
+        .show();
+  }
+
+  private void updateFloatingDoneHold() {
+    if (floatingDoneHoldValue == null) {
+      return;
+    }
+    floatingDoneHoldValue.setText(
+        getString(
+            R.string.floating_done_hold_seconds,
+            formatHoldInput(AppPrefs.getBubbleDoneHoldMs(this))));
+  }
+
+  private static String formatHoldInput(int ms) {
+    double sec = ms / 1000.0;
+    String s = String.format(java.util.Locale.ROOT, "%.2f", sec);
+    if (s.endsWith("0")) s = s.substring(0, s.length() - 1);
+    if (s.endsWith("0")) s = s.substring(0, s.length() - 1);
+    if (s.endsWith(".")) s = s.substring(0, s.length() - 1);
+    return s;
   }
 
   private void updateFloatingSize() {
